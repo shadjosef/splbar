@@ -301,22 +301,22 @@ public enum TransducerCatalog {
         // Reference / Generic
         TransducerProfile(
             id: "generic_iem_standard",
-            brand: "Generic",
-            model: "Standard IEM (Balanced Default · 105 dB/mW)",
+            brand: "",
+            model: "Standard IEM (105 dB/mW)",
             category: .generic,
             sensitivity: .dbPerMilliwatt(db: 105.0, impedanceOhms: 24.0)
         ),
         TransducerProfile(
             id: "generic_iem_high_sens",
-            brand: "Generic",
-            model: "High-Sensitivity IEM (112 dB/mW @ 16 Ω)",
+            brand: "",
+            model: "High-Sens IEM (112 dB/mW)",
             category: .generic,
             sensitivity: .dbPerMilliwatt(db: 112.0, impedanceOhms: 16.0)
         ),
         TransducerProfile(
             id: "generic_over_ear_lowz",
-            brand: "Generic",
-            model: "Portable Over-Ear (100 dB/mW @ 32 Ω)",
+            brand: "",
+            model: "Portable Over-Ear (100 dB/mW)",
             category: .generic,
             sensitivity: .dbPerMilliwatt(db: 100.0, impedanceOhms: 32.0)
         ),

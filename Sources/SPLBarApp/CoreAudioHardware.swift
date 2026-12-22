@@ -121,6 +121,22 @@ public final class CoreAudioHardwareMonitor: @unchecked Sendable {
         }
     }
 
+    /// Sets the active output device's perceptual macOS volume scalar (0.0...1.0) directly (for smooth slider control).
+    @discardableResult
+    public func setVolumeScalar(_ scalar: Double) -> Bool {
+        queue.sync {
+            let snap = readSnapshotLocked()
+            guard snap.deviceID != 0, snap.hasVolumeControl else { return false }
+            let clamped = min(max(scalar.isFinite ? scalar : 0.0, 0.0), 1.0)
+            if setVirtualMainVolumeLocked(deviceID: snap.deviceID, scalar: Float32(clamped)) {
+                return true
+            }
+            let exp = curveExponentLocked(for: snap)
+            let db = VolumeCurveMath.db(forScalar: clamped, minDB: snap.minHardwareDB, maxDB: snap.maxHardwareDB, exponent: exp)
+            return setVolumeDecibelsLocked(deviceID: snap.deviceID, element: kAudioObjectPropertyElementMain, db: Float32(db))
+        }
+    }
+
     /// Computes exact macOS Volume HUD slider percentage (0...100) corresponding to a given hardware dB attenuation.
     /// Uses the device's live-inferred perceptual `VirtualMainVolume` taper exponent `k` (exact `k = 2.0` on Apple Silicon).
     public func volumePercent(forHardwareDB db: Double) -> Int {

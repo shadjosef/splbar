@@ -19,6 +19,9 @@ public struct MeterViewModel: Equatable, Sendable {
     public var deviceLine: String
     public var electricalLine: String
     public var transducerLine: String
+    public var volumeScalar: Double
+    public var hasVolumeControl: Bool
+    public var isMuted: Bool
 
     public static let placeholder = MeterViewModel(
         headlineValue: "—",
@@ -30,32 +33,95 @@ public struct MeterViewModel: Equatable, Sendable {
         showCeilingMarker: false,
         currentSPL: 0,
         peakSPL: 0,
-        ceilingSPL: 80,
+        ceilingSPL: nil,
         leq5mText: "—",
         doseText: "0.0%",
         remainingText: ">24h safe",
         deviceLine: "External Headphones",
         electricalLine: "DAC —",
-        transducerLine: "Generic High-Sensitivity IEM"
+        transducerLine: "Standard IEM (105 dB/mW)",
+        volumeScalar: 0.5,
+        hasVolumeControl: true,
+        isMuted: false
     )
 }
 
-/// Crisp native CoreGraphics + AppKit live dB SPL header card embedded inside the status menu.
+/// Crisp native CoreGraphics + AppKit live dB SPL header card with inline volume slider.
 @MainActor
 public final class SPLMeterView: NSView {
     private var model: MeterViewModel = .placeholder
+    private let volumeSlider = NSSlider()
+    private let volumeIcon = NSImageView()
+    private let volumePctLabel = NSTextField(labelWithString: "50%")
+    private var isUserDraggingSlider = false
+
+    /// Called continuously while the user drags the inline volume slider (0.0...1.0).
+    public var onVolumeSliderChanged: ((Double) -> Void)?
 
     public override var isFlipped: Bool { true }
 
     public init() {
-        super.init(frame: NSRect(x: 0, y: 0, width: 326, height: 146))
+        super.init(frame: NSRect(x: 0, y: 0, width: 358, height: 174))
+        setupVolumeRow()
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) not supported")
     }
 
+    private func setupVolumeRow() {
+        let padX: CGFloat = 14
+        let rowY: CGFloat = 140
+
+        volumeIcon.frame = NSRect(x: padX, y: rowY + 3, width: 15, height: 15)
+        volumeIcon.imageScaling = .scaleProportionallyDown
+        volumeIcon.contentTintColor = .secondaryLabelColor
+        volumeIcon.image = NSImage(systemSymbolName: "speaker.wave.2.fill", accessibilityDescription: "Volume")
+
+        volumeSlider.frame = NSRect(x: padX + 20, y: rowY, width: bounds.width - padX * 2 - 58, height: 20)
+        volumeSlider.minValue = 0.0
+        volumeSlider.maxValue = 1.0
+        volumeSlider.doubleValue = 0.5
+        volumeSlider.isContinuous = true
+        volumeSlider.controlSize = .small
+        volumeSlider.target = self
+        volumeSlider.action = #selector(sliderMoved(_:))
+
+        volumePctLabel.frame = NSRect(x: bounds.width - padX - 36, y: rowY + 3, width: 36, height: 15)
+        volumePctLabel.alignment = .right
+        volumePctLabel.font = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium)
+        volumePctLabel.textColor = .secondaryLabelColor
+
+        addSubview(volumeIcon)
+        addSubview(volumeSlider)
+        addSubview(volumePctLabel)
+    }
+
+    @objc private func sliderMoved(_ sender: NSSlider) {
+        let ev = NSApp.currentEvent?.type
+        if ev == .leftMouseDown || ev == .leftMouseDragged {
+            isUserDraggingSlider = true
+        } else {
+            isUserDraggingSlider = false
+        }
+        let val = min(max(sender.doubleValue, 0.0), 1.0)
+        volumePctLabel.stringValue = "\(Int(round(val * 100.0)))%"
+        onVolumeSliderChanged?(val)
+    }
+
     public func update(_ newModel: MeterViewModel) {
+        let sliderEnabled = newModel.hasVolumeControl
+        volumeSlider.isEnabled = sliderEnabled
+        if !isUserDraggingSlider {
+            volumeSlider.doubleValue = newModel.isMuted ? 0.0 : newModel.volumeScalar
+            let pct = newModel.isMuted ? 0 : Int(round(newModel.volumeScalar * 100.0))
+            volumePctLabel.stringValue = sliderEnabled ? "\(pct)%" : "Fix"
+        }
+        let iconName = newModel.isMuted || newModel.volumeScalar <= 0.01 ? "speaker.slash.fill" : "speaker.wave.2.fill"
+        if volumeIcon.image?.name() != iconName {
+            volumeIcon.image = NSImage(systemSymbolName: iconName, accessibilityDescription: "Volume")
+        }
+
         guard newModel != model else { return }
         model = newModel
         needsDisplay = true
@@ -99,7 +165,8 @@ public final class SPLMeterView: NSView {
         }
 
         // Right-aligned safety/status pill
-        let pillColor = zoneColor(model.zone, muted: model.isIdle)
+        let isWarningBadge = model.statusBadge.contains("Low App") || model.statusBadge.contains("Tap")
+        let pillColor = isWarningBadge ? NSColor.systemOrange : zoneColor(model.zone, muted: model.isIdle)
         let badgeStr = NSAttributedString(
             string: model.statusBadge,
             attributes: [.font: NSFont.systemFont(ofSize: 11, weight: .semibold), .foregroundColor: pillColor]
@@ -156,7 +223,7 @@ public final class SPLMeterView: NSView {
             NSRect(x: px - 1, y: barY - 1, width: 2, height: barH + 2).fill()
         }
 
-        // Ceiling guard cap line (only shown when actively monitoring headphones)
+        // Ceiling guard cap line (only shown when Hearing Guard is actively enabled)
         if model.showCeilingMarker, let cap = model.ceilingSPL {
             let cx = xForSPL(cap)
             NSColor.systemRed.withAlphaComponent(0.85).setFill()
@@ -175,7 +242,7 @@ public final class SPLMeterView: NSView {
             label.draw(at: NSPoint(x: lx, y: barY + barH + 2))
         }
 
-        // 3. Single-line tail-truncated telemetry rows (never clip vertically!)
+        // 3. Single-line telemetry rows (cleanly sized for 358 pt card — zero truncation!)
         let rowAttrs: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.labelColor.withAlphaComponent(0.88),

@@ -1,9 +1,10 @@
 import AppKit
+import Darwin.malloc
 import Foundation
 import ServiceManagement
 import SPLBarCore
 
-/// Main menu-bar controller wiring CoreAudio hardware, Process Audio Tap, NIOSH Dose, Smart Hearing Guard, and AppKit UI.
+/// Main menu-bar controller wiring CoreAudio hardware, Process Audio Tap, NIOSH Dose, Smart Hearing Guard, and zero-bloat lazy AppKit UI.
 @MainActor
 public final class StatusBarController: NSObject, NSMenuDelegate {
     private let settings = SettingsStore()
@@ -13,7 +14,9 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
-    private let meterView = SPLMeterView()
+    /// Lazily allocated ONLY while the menu is open, and released on close to keep idle RAM near the bare macOS floor.
+    private var meterView: SPLMeterView?
+    private var menuTeardownWorkItem: DispatchWorkItem?
 
     private var currentHardware: AudioOutputSnapshot = .empty
     private var smoothedSPL: Double = 0.0
@@ -38,19 +41,23 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     private var silentWhileExternalActiveSince: Date?
     private var suspectedTCCBlock: Bool = false
 
+    // Tracks low in-app digital volume while Mac hardware is near max (e.g. YouTube Music web slider at 5%)
+    private var lastLiveSignalDBFS: Double = -120.0
+    private var isLowAppVolumeHintActive: Bool = false
+
     private var isMenuOpen = false
     private var isShutDown = false
     private var timer: Timer?
     private var workspaceObservers: [NSObjectProtocol] = []
 
-    // Cached menu-bar state to avoid redundant AppKit NSStatusItem replicant redraws (~0.0% idle CPU)
+    // Cached menu-bar state to avoid redundant AppKit NSStatusItem replicant redraws (~0.0-0.1% CPU)
     private var lastButtonSymbol: String = ""
     private var lastButtonTitle: String = ""
     private var lastButtonColorKey: Int = -1
     private var symbolCache: [String: NSImage] = [:]
     private let statusFont = NSFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .medium)
 
-    // In-place updatable preset menu items (never tear down an open NSMenu!)
+    // In-place updatable preset menu items (populated only while menu is open)
     private var presetItems: [(ListeningPreset, NSMenuItem)] = []
 
     private static let euRegionCodes: Set<String> = [
@@ -68,17 +75,14 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
         configureInitialButton()
-        rebuildMenu()
 
         tap.setStatusHandler { [weak self] _ in
             DispatchQueue.main.async {
                 guard let self, !self.isShutDown else { return }
-                if !self.isMenuOpen { self.rebuildMenu() }
                 self.refreshDisplays(dt: 0)
             }
         }
 
-        // Strict FIFO main-queue dispatch for CoreAudio events
         hardware.start { [weak self] snapshot in
             DispatchQueue.main.async {
                 guard let self, !self.isShutDown else { return }
@@ -95,6 +99,8 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         isShutDown = true
         pendingClampCheck?.cancel()
         pendingClampCheck = nil
+        menuTeardownWorkItem?.cancel()
+        menuTeardownWorkItem = nil
         timer?.invalidate()
         timer = nil
         let nc = NSWorkspace.shared.notificationCenter
@@ -188,11 +194,9 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         }
 
         if shouldMonitorCurrentOutput {
-            // 1. Plug-In Anti-Flashbang: clamps ONCE when headphones connect, then NEVER fights volume keys
             if isRealSwitch && isGuardActive && settings.guardBehavior == .plugInOnly {
                 enforceStaticHardwareCeiling(snap: snap, recheck: false)
             }
-            // 2. Strict Hardware Lock (opt-in only): continuous static -14 LUFS cap
             if isGuardActive && settings.guardBehavior == .strictHardwareLock {
                 enforceStaticHardwareCeiling(snap: snap, recheck: true)
             }
@@ -219,13 +223,10 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         if isMenuOpen {
             updatePresetMenuTitlesInPlace()
-        } else if deviceChanged {
-            rebuildMenu()
         }
         refreshDisplays(dt: 0)
     }
 
-    /// Static hardware ceiling (used ONLY by opt-in `plugInOnly` on connect or opt-in `strictHardwareLock`).
     private func enforceStaticHardwareCeiling(snap: AudioOutputSnapshot, recheck: Bool) {
         guard isGuardActive, shouldMonitorCurrentOutput, !snap.isMuted, snap.hasVolumeControl else { return }
         guard let maxAllowedDB = settings.ceilingGuard.maxAllowedHardwareDB(
@@ -246,7 +247,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             return
         }
 
-        // Loop-breaker for quantized/stepped devices (e.g. Bluetooth AVRCP 4 dB steps)
         if recheck && lastClampedObservedDB.isFinite && abs(snap.hardwareAttenuationDB - lastClampedObservedDB) < 0.25 {
             consecutiveStuckClamps += 1
             if consecutiveStuckClamps >= 2 {
@@ -269,8 +269,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    /// Signal-aware Smart Live Limiter: ONLY reduces hardware volume when ACTUAL measured live dB(A) exceeds the cap.
-    /// Quiet audio, podcasts, or lowered Spotify/YouTube sliders are NEVER falsely clamped!
     private func enforceLiveSignalLimiterIfNeeded(liveSPLDBA: Double, snap: AudioOutputSnapshot, now: Date) {
         guard isGuardActive,
               settings.guardBehavior == .liveSignalCap,
@@ -300,7 +298,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             maxHardwareDB: snap.maxHardwareDB
         ) else { return }
 
-        // Smooth 0.65s cooldown between live limiter nudges so hardware changes propagate cleanly
         guard now.timeIntervalSince(lastClampDate) >= 0.65 else { return }
         lastClampDate = now
         liveOverCapSince = nil
@@ -366,7 +363,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         let tapStatus = tap.status
         let tapRunning = (tapStatus == .running)
 
-        // Fresh non-silent audio arrived within the last 1.5s monotonic
         let hasRecentFreshSignal = tapRunning
             && !reading.measurement.isSilent
             && reading.monotonicTimestamp > 0
@@ -375,12 +371,8 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         if hasRecentFreshSignal {
             silentWhileExternalActiveSince = nil
-            if suspectedTCCBlock {
-                suspectedTCCBlock = false
-                if !isMenuOpen { rebuildMenu() }
-            }
+            suspectedTCCBlock = false
         } else if active && !snap.isMuted && tapRunning && !reading.receivedAnyAudio {
-            // Check every 2s whether an external app (Chrome/Spotify/Music) is actively outputting audio while tap reads zeros
             if now.timeIntervalSince(lastAudioProcessCheckDate) >= 2.0 {
                 lastAudioProcessCheckDate = now
                 cachedExternalAudioActive = hardware.hasActiveExternalAudioProcess()
@@ -390,7 +382,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
                     silentWhileExternalActiveSince = now
                 } else if !suspectedTCCBlock && now.timeIntervalSince(silentWhileExternalActiveSince!) >= 2.5 {
                     suspectedTCCBlock = true
-                    if !isMenuOpen { rebuildMenu() }
                 }
             } else {
                 silentWhileExternalActiveSince = nil
@@ -412,17 +403,20 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         if !active {
             isIdle = true
+            isLowAppVolumeHintActive = false
             unitText = ""
             badge = "Speakers / TV"
             headline = "—"
         } else if snap.isMuted {
             isIdle = true
+            isLowAppVolumeHintActive = false
             unitText = ""
             badge = "Muted"
             headline = "Muted"
         } else if hasRecentFreshSignal {
             isLive = true
             let sigDB = reading.measurement.rmsDBFS(for: settings.weighting)
+            lastLiveSignalDBFS = sigDB
             let rawSPL = max(0.0, AcousticCalculator.liveSPL(
                 fullScaleSPL: fsSPL,
                 hardwareAttenuationDB: snap.hardwareAttenuationDB,
@@ -435,7 +429,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             ))
             lastLiveSPL_A = rawSPL_A
 
-            // Smart Live Signal Limiter (only intervenes if ACTUAL live dB(A) exceeds user's opt-in cap!)
             enforceLiveSignalLimiterIfNeeded(liveSPLDBA: rawSPL_A, snap: snap, now: now)
 
             if smoothedSPL < 1.0 {
@@ -467,13 +460,23 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
                 }
             }
 
+            // Detect Mac volume near 100% while in-app browser/player volume is tiny (e.g. YouTube Music at 5% / -55..-70 dBFS)
+            isLowAppVolumeHintActive = snap.hasVolumeControl && snap.volumeScalar >= 0.85 && sigDB < -42.0
+
             zone = SafetyZone.classify(spl: rawSPL_A)
             headline = String(format: "%.1f", displaySPL)
-            badge = now < flashCappedUntil ? "Capped!" : zone.label
+            if now < flashCappedUntil {
+                badge = "Capped!"
+            } else if isLowAppVolumeHintActive {
+                badge = "Low App Vol"
+            } else {
+                badge = zone.label
+            }
         } else {
             smoothedSPL = 0
             lastLiveSPL_A = 0
             liveOverCapSince = nil
+            isLowAppVolumeHintActive = false
             if now.timeIntervalSince(peakHoldTimestamp) > 3.0 { peakHoldSPL = 0 }
 
             if case .permissionOrInitFailed = tapStatus {
@@ -495,21 +498,23 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             }
         }
 
+        let needsPermission = suspectedTCCBlock || {
+            if case .permissionOrInitFailed = tapStatus { return true }
+            return false
+        }()
+
         updateStatusBarButton(
             active: active,
             isLive: isLive,
             isIdle: isIdle,
-            needsPermission: suspectedTCCBlock || {
-                if case .permissionOrInitFailed = tapStatus { return true }
-                return false
-            }(),
+            needsPermission: needsPermission,
             spl: displaySPL,
             estSPL: estContinuousSPL,
             zone: zone,
             cappedFlash: now < flashCappedUntil
         )
 
-        if isMenuOpen {
+        if isMenuOpen, let mvView = meterView {
             let today = doseTracker.todayRecord(now: now)
             let leq5m = doseTracker.rolling5MinLeq(now: now)
             let leqStr = leq5m.map { String(format: "%.0f dB", $0) } ?? "—"
@@ -530,13 +535,13 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             let hwVolPct = Int(round(snap.volumeScalar * 100.0))
             let elecText: String
             if !snap.hasVolumeControl {
-                elecText = String(format: "Fixed 0 dB · %.0f mV (Use Ext Knob)", mv)
+                elecText = String(format: "Fixed 0 dB · %.0f mV (Ext Knob)", mv)
             } else if transducer.isWireless {
                 elecText = isLive
                     ? String(format: "Vol %d%% · Sig %.0f dBFS", hwVolPct, sigForV)
                     : String(format: "Vol %d%% · Ref ~%.0f dB", hwVolPct, max(0, estContinuousSPL))
             } else if isLive {
-                elecText = String(format: "DAC %.1f dB (%d%%) · Sig %.0f dBFS · %.1f mV", snap.hardwareAttenuationDB, hwVolPct, sigForV, mv)
+                elecText = String(format: "DAC %.1f dB · Sig %.0f dBFS · %.1f mV", snap.hardwareAttenuationDB, sigForV, mv)
             } else {
                 elecText = String(format: "DAC %.1f dB (%d%%) · Ref ~%.0f dB", snap.hardwareAttenuationDB, hwVolPct, max(0, estContinuousSPL))
             }
@@ -557,9 +562,12 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
                 remainingText: remStr,
                 deviceLine: snap.name,
                 electricalLine: elecText,
-                transducerLine: "\(transducer.displayName) · \(dac.label)"
+                transducerLine: "\(transducer.displayName) · \(dac.label)",
+                volumeScalar: snap.volumeScalar,
+                hasVolumeControl: snap.hasVolumeControl,
+                isMuted: snap.isMuted
             )
-            meterView.update(vm)
+            mvView.update(vm)
         }
     }
 
@@ -646,10 +654,19 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         }
     }
 
-    // MARK: - NSMenu Construction
+    // MARK: - Zero-Bloat Lazy NSMenu Lifecycle
 
     public func menuWillOpen(_ menu: NSMenu) {
+        menuTeardownWorkItem?.cancel()
+        menuTeardownWorkItem = nil
         isMenuOpen = true
+        if meterView == nil {
+            let mv = SPLMeterView()
+            mv.onVolumeSliderChanged = { [weak self] scalar in
+                self?.hardware.setVolumeScalar(scalar)
+            }
+            meterView = mv
+        }
         rebuildMenu()
         startMeterLoop()
         refreshDisplays(dt: 0)
@@ -658,6 +675,17 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
     public func menuDidClose(_ menu: NSMenu) {
         isMenuOpen = false
         startMeterLoop()
+
+        // Release all transient NSMenuItems + submenus + meterView after clicked action completes, then reclaim heap pages
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, !self.isMenuOpen, !self.isShutDown else { return }
+            self.menu.removeAllItems()
+            self.presetItems.removeAll()
+            self.meterView = nil
+            malloc_zone_pressure_relief(nil, 0)
+        }
+        menuTeardownWorkItem = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5, execute: item)
     }
 
     private func updatePresetMenuTitlesInPlace() {
@@ -690,12 +718,14 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         menu.removeAllItems()
         presetItems.removeAll()
 
-        // 1. Live Meter Header Card
-        let meterItem = NSMenuItem()
-        meterItem.view = meterView
-        menu.addItem(meterItem)
+        // 1. Live Meter Header Card + Inline Volume Slider
+        if let mv = meterView {
+            let meterItem = NSMenuItem()
+            meterItem.view = mv
+            menu.addItem(meterItem)
+        }
 
-        // 2. Actionable Permission Banner if Tap failed OR is silently returning digital zeros during playback
+        // 2. Actionable Permission Banner OR Low-App-Volume Tip
         if shouldMonitorCurrentOutput {
             if case .permissionOrInitFailed(let msg) = tap.status {
                 let pItem = NSMenuItem(
@@ -714,6 +744,15 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
                 )
                 pItem.target = self
                 menu.addItem(pItem)
+                menu.addItem(.separator())
+            } else if isLowAppVolumeHintActive {
+                let tip = NSMenuItem(
+                    title: String(format: "Tip: App audio is %.0f dBFS (raise player slider; lower Mac vol first)", lastLiveSignalDBFS),
+                    action: nil,
+                    keyEquivalent: ""
+                )
+                tip.isEnabled = false
+                menu.addItem(tip)
                 menu.addItem(.separator())
             }
         }
@@ -892,8 +931,32 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
         menu.addItem(.separator())
 
-        // 7. Options Submenu
+        // 7. Options & 7-Day History Submenu
         let optsMenu = NSMenu()
+
+        // Lazy 7-day NIOSH dose history
+        let historyMenu = NSMenu()
+        let records = doseTracker.history.sorted { $0.dayKey > $1.dayKey }
+        if records.isEmpty {
+            let emptyItem = NSMenuItem(title: "No listening exposure recorded yet", action: nil, keyEquivalent: "")
+            emptyItem.isEnabled = false
+            historyMenu.addItem(emptyItem)
+        } else {
+            for r in records {
+                let leqStr = r.dailyLeq.map { String(format: "%.0f dBA", $0) } ?? "—"
+                let mins = Int(round(r.activeSeconds / 60.0))
+                let timeStr = mins >= 60 ? "\(mins / 60)h \(mins % 60)m" : "\(mins)m"
+                let line = String(format: "%@  ·  Dose %.1f%%  ·  Leq %@  ·  %@", r.dayKey, r.dosePercent, leqStr, timeStr)
+                let hItem = NSMenuItem(title: line, action: nil, keyEquivalent: "")
+                hItem.isEnabled = false
+                historyMenu.addItem(hItem)
+            }
+        }
+        let historyParent = NSMenuItem(title: "7-Day Exposure History", action: nil, keyEquivalent: "")
+        historyParent.submenu = historyMenu
+        optsMenu.addItem(historyParent)
+
+        optsMenu.addItem(.separator())
 
         let hpOnlyItem = NSMenuItem(
             title: "Headphones & DACs Only (Auto-Idle on Speakers/TV)",
@@ -999,7 +1062,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
         }
         startMeterLoop()
-        if !isMenuOpen { rebuildMenu() }
         refreshDisplays(dt: 0)
     }
 
@@ -1018,7 +1080,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
         }
         startMeterLoop()
-        if !isMenuOpen { rebuildMenu() }
         refreshDisplays(dt: 0)
     }
 
@@ -1026,7 +1087,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         guardPausedUntil = Date().addingTimeInterval(30 * 60)
         pendingClampCheck?.cancel()
         liveOverCapSince = nil
-        if !isMenuOpen { rebuildMenu() }
+        startMeterLoop()
         refreshDisplays(dt: 0)
     }
 
@@ -1035,7 +1096,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         if isGuardActive && settings.guardBehavior == .strictHardwareLock {
             enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
         }
-        if !isMenuOpen { rebuildMenu() }
+        startMeterLoop()
         refreshDisplays(dt: 0)
     }
 
@@ -1047,7 +1108,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         if isGuardActive && settings.guardBehavior == .strictHardwareLock {
             enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
         }
-        if !isMenuOpen { rebuildMenu() }
         refreshDisplays(dt: 0)
     }
 
@@ -1067,7 +1127,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         if isGuardActive && settings.guardBehavior == .strictHardwareLock {
             enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
         }
-        if !isMenuOpen { rebuildMenu() }
         refreshDisplays(dt: 0)
     }
 
@@ -1116,7 +1175,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
         if shouldMonitorCurrentOutput {
             tap.restart()
         }
-        if !isMenuOpen { rebuildMenu() }
         refreshDisplays(dt: 0)
     }
 
@@ -1217,7 +1275,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             if isGuardActive && settings.guardBehavior == .strictHardwareLock {
                 enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
             }
-            if !isMenuOpen { rebuildMenu() }
             refreshDisplays(dt: 0)
         }
     }
@@ -1260,7 +1317,6 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             if isGuardActive && settings.guardBehavior == .strictHardwareLock {
                 enforceStaticHardwareCeiling(snap: hardware.currentSnapshot(), recheck: true)
             }
-            if !isMenuOpen { rebuildMenu() }
             refreshDisplays(dt: 0)
         }
     }
