@@ -1,0 +1,214 @@
+<p align="center"><img src="Resources/AppIcon-1024.png" alt="SPLBar" width="112"></p>
+
+<h1 align="center">SPLBar</h1>
+
+<p align="center"><b>Your Mac's missing headphone dB meter, minus the virtual audio driver bloat.</b><br>Real-time calibrated dB(A) SPL, NIOSH hearing-safety dose, and an anti-flashbang hardware volume guard — built natively in Swift 6 + CoreAudio.</p>
+
+<p align="center">
+  <a href="https://github.com/shadjosef/splbar/releases/latest"><img src="https://img.shields.io/github/v/release/shadjosef/splbar?style=for-the-badge&logo=github&label=release&color=2EA043" alt="Latest release"></a>
+  <a href="https://github.com/shadjosef/splbar/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/shadjosef/splbar/ci.yml?branch=main&style=for-the-badge&logo=githubactions&logoColor=white&label=build" alt="CI Build"></a>
+  <img src="https://img.shields.io/badge/macOS-14.2%2B-111318?style=for-the-badge&logo=apple&logoColor=white" alt="macOS 14.2+">
+</p>
+<p align="center">
+  <img src="https://img.shields.io/badge/built%20with-Swift%206-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6">
+  <img src="https://img.shields.io/badge/no%20HAL%20driver%20%C2%B7%20no%20Electron-2EA043?style=flat-square" alt="No virtual audio drivers, no Electron">
+  <img src="https://img.shields.io/badge/bundle-0.9%20MB-0078D4?style=flat-square" alt="0.9 MB bundle">
+  <img src="https://img.shields.io/badge/idle%20CPU-0.1%25-2EA043?style=flat-square" alt="0.1% idle CPU">
+  <img src="https://img.shields.io/badge/license-MIT-555?style=flat-square" alt="MIT License">
+  <a href="https://github.com/shadjosef/splbar/stargazers"><img src="https://img.shields.io/github/stars/shadjosef/splbar?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/shadjosef/splbar/releases/latest"><b>Download SPLBar.app</b></a> ·
+  <a href="#install">Install</a> ·
+  <a href="#comparison">Comparison</a> ·
+  <a href="#benchmarks">Benchmarks</a> ·
+  <a href="#acoustic-physics">Acoustic Physics</a> ·
+  <a href="#remove">Remove</a>
+</p>
+
+<p align="center"><img src="docs/screenshots/splbar-showcase.png" alt="SPLBar native macOS menu bar showing live calibrated dB(A) SPL metering, NIOSH exposure dose, calibrated volume presets, and the Anti-Flashbang Hardware Ceiling Guard" width="100%"></p>
+
+> [!NOTE]
+> **Permissions & Code Signing.** SPLBar uses Apple's native macOS 14.2+ **CoreAudio Process Tap** (`CATapDescription` with `muteBehavior = .unmuted`), so macOS prompts once for **System Audio Recording Only**. SPLBar **never records, saves, or transmits audio** — buffers are reduced to RMS floats in memory and discarded immediately. Prebuilt GitHub Releases are ad-hoc signed; if macOS warns on first launch, right-click `SPLBar.app` → **Open** or build from source in 4 seconds with `make run`.
+
+<details>
+<summary><b>Table of contents</b></summary>
+
+- [Why SPLBar](#why-splbar)
+- [Comparison](#comparison)
+- [What's inside](#whats-inside)
+- [Install](#install)
+- [Benchmarks](#benchmarks)
+- [Acoustic Physics](#acoustic-physics)
+- [Privacy & Safety](#privacy--safety)
+- [Remove](#remove)
+- [For developers](#for-developers)
+- [License](#license)
+
+</details>
+
+## Why SPLBar
+
+<p align="center"><b>0.1%</b> idle CPU · <b>0.9 MB</b> app bundle · <b>0</b> virtual audio drivers · <b>0 ms</b> playback latency · <b>≤ 0.20 dB</b> IEC 61672-1 accuracy</p>
+
+macOS ships **no native headphone loudness meter** (unlike iOS Control Center), even though Apple Silicon MacBooks (`M1 Pro/Max`, `M2/M3/M4`) drive their 3.5mm jack at **`1.25 Vrms`** (`< 150 Ω`) and **`3.0 Vrms`** (`≥ 150 Ω`). Plugging sensitive wired IEMs (`105–126 dB/Vrms`) into a Mac whose volume was left at 80–90% can blast **105–115+ dB SPL** from a single loud video or notification.
+
+Existing macOS audio utilities either install invasive AudioHAL virtual drivers (causing dropouts, latency, or memory leaks), only measure uncalibrated digital `dBFS`, or calibrate only Bluetooth AirPods. **SPLBar** combines real electrical & acoustic physics with Apple's zero-driver CoreAudio Process Tap so wired IEMs, studio headphones, USB-C dongles, and AirPods all get accurate ear-level `dB(A)` metering and instant hardware flashbang protection.
+
+---
+
+## Comparison
+
+| Capability | **SPLBar** | Auricle | eqMac | SoundSource | iOS Headphone Levels |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| **Platform** | macOS 14.2+ | macOS 14.2+ | macOS | macOS | iOS / iPadOS only |
+| **Zero Virtual Audio Drivers (0 ms latency)** | **Yes** (`.unmuted` tap) | Yes | No (HAL driver) | No (ARK plugin) | Native |
+| **Wired IEM Physics (`dB/mW` + `Ω` + `Vrms` + `Zout`)** | **Yes** (40+ presets + custom) | Bluetooth-focused | No (`dBFS` only) | No (`dBFS` only) | Rough voltage est. |
+| **Exact CoreAudio Hardware DAC dB (`-63.5..0 dB`)** | **Yes** | Scalar slope est. | N/A | N/A | Apple/Beats only |
+| **Anti-Flashbang Auto Hardware Volume Clamp** | **Yes** (`< 1 ms`) | No | No | Manual limiter | "Reduce Loud Audio" |
+| **1-Click Calibrated SPL Presets (`55/65/75/80 dB`)** | **Yes** | No | No | No | No |
+| **IEC 61672-1 A-Weighting + NIOSH 3 dB Dose** | **Yes** (`≤ 0.20 dB`) | Yes | No | No | Yes |
+| **Bundle Size & Price** | **`0.9 MB` · Free (MIT)** | Free (MIT) | Freemium / Pro | ~$49 | Built-in |
+
+> **Why Native Swift 6 instead of Rust?** For a macOS-only `AppKit` + `CoreAudio` menu-bar utility, Swift 6 compiles straight to native ARM64/x86_64 machine code against Apple's `CATapDescription`, `AudioHardwareCreateProcessTap`, `NSStatusItem`, and `SMAppService` with **zero C/Obj-C FFI glue**, **zero third-party crates/dependencies**, **`0.1%` idle CPU**, and a **`968 KB` `.app` bundle** — while keeping the real-time audio callback 100% allocation-free and lock-contention-free (`withLockIfAvailable`).
+
+---
+
+## What's inside
+
+| Feature | How it works |
+| :--- | :--- |
+| **Live Calibrated `dB(A)` Menu-Bar Meter** | Reads live CoreAudio DAC attenuation (`kAudioDevicePropertyVolumeDecibels`), combines it with your transducer sensitivity + DAC `Vrms` + `Zout` voltage divider, and continuously integrates **100% of audio frames** through a custom 3-biquad IEC 61672-1 A-weighting filter (zero dropped transients between UI polls). |
+| **Anti-Flashbang Hardware Ceiling Guard** | Listens directly to CoreAudio default-device & volume events. The instant you plug in IEMs or hold Volume Up above your chosen cap (`70 / 75 / 80 / 85 dB`), SPLBar clamps hardware DAC attenuation immediately — with post-debounce verification and a stepped-device loop-breaker. |
+| **1-Click DLPFC / Focus Volume Presets** | Instantly sets exact hardware DAC dB for **`Study (55 dB)`**, **`Focus (65 dB)`**, **`Music (75 dB)`**, and **`Max Safe (80 dB)`** (calibrated to `-14 LUFS` streaming loudness), showing the exact macOS `%` dynamically for your current IEM + DAC. |
+| **NIOSH / WHO Daily Safe Exposure Dose** | Tracks daily exposure with the 3 dB exchange rate (`85 dBA × 8h = 100%`, `< 70 dBA = 0%`), rolling 5-minute `Leq`, safe time remaining at current level, and 7-day local JSON history. |
+| **40+ Built-In IEM / Headphone Profiles + Custom** | Includes Moondrop, Truthear, 7Hz, Simgot, Kiwi Ears, Tangzu, Letshuoer, Sennheiser, Beyerdynamic, Sony, Audio-Technica, HiFiMAN, Shure, ThieAudio, Koss, and Apple EarPods/AirPods — plus Custom Calibration (`dB/mW @ Ω` or `dB/Vrms @ Ω`) and Custom DAC `Vrms`. |
+| **Locale-Independent Auto-Idle** | Detects built-in headphones via CoreAudio UID & `'hdpn'`/`'ispk'` FourCC (works across every macOS language) and automatically stops the audio tap when switched to MacBook Speakers, AirPlay, HDMI, or TV/soundbars. |
+
+---
+
+## Install
+
+### Option 1: Download prebuilt `SPLBar.app` (macOS 14.2+ Apple Silicon)
+
+1. Download `SPLBar-0.1.0-arm64.zip` from [**GitHub Releases**](https://github.com/shadjosef/splbar/releases/latest).
+2. Unzip and move `SPLBar.app` into `/Applications/`.
+3. Launch `SPLBar.app` (if Gatekeeper warns about ad-hoc signing, right-click → **Open**).
+4. Allow **System Audio Recording Only** when macOS prompts (needed solely to read real-time loudness levels).
+
+### Option 2: Build & install from source (Xcode / Swift 6+)
+
+```bash
+git clone https://github.com/shadjosef/splbar.git
+cd splbar
+
+# Run all 12 acoustic physics, IEC 61672-1 A-weighting, and NIOSH tests
+swift test --parallel
+
+# Build release binary, ad-hoc sign, install to /Applications/SPLBar.app, and launch
+make run
+```
+
+*(Optionally sign with your own Apple Developer ID via `SIGN_IDENTITY="Developer ID Application: ..." make install` so macOS TCC retains Audio Capture permission across rebuilds.)*
+
+---
+
+## Benchmarks
+
+Measured live on a **MacBook Air M2 (`Mac14,2`, 16 GB, macOS 27.2.1)** driving `External Headphones` (`AppleCS42L84Audio`):
+
+| Metric | Measured Result |
+| :--- | :--- |
+| **App Bundle Size (`/Applications/SPLBar.app`)** | **`968 KB`** (stripped ARM64 binary: `682 KB`) |
+| **Steady-State Idle CPU (menu bar live)** | **`0.1%`** |
+| **Audio Playback Latency Added** | **`0.0 ms`** (read-only `.unmuted` Process Tap) |
+| **External Third-Party Dependencies** | **`0`** (100% Apple system frameworks) |
+| **IEC 61672-1 A-Weighting Error (`31.5 Hz – 16 kHz`)** | **`≤ 0.19 dB`** @ `44.1 kHz` · **`≤ 0.15 dB`** @ `48 kHz` · **`≤ 0.13 dB`** @ `96 kHz` |
+| **Anti-Flashbang Hardware Clamp Latency** | **`< 1 ms`** (verified live: `81% / -6.26 dB` → exact `17% / -37.68 dB` on launch) |
+| **Release Build Time (`swift build -c release`)** | **`~4.1 s`** incremental / **`~8.3 s`** clean |
+
+---
+
+## Acoustic Physics
+
+SPLBar computes calibrated ear-level sound pressure directly from physical electrical & acoustic terms:
+
+1. **Sensitivity conversion** (`dB/mW @ Z` → `dB/Vrms`):
+   $$S_{\text{Vrms}} = S_{\text{mW}} + 10 \log_{10}\left(\frac{1000}{Z_{\text{load}}}\right)$$
+
+2. **Full-scale acoustic ceiling** (accounting for DAC max RMS voltage $V_{\max}$ and output impedance divider $Z_{\text{out}}$):
+   $$L_{\text{FS}} = S_{\text{Vrms}} + 20 \log_{10}\left(V_{\max} \cdot \frac{Z_{\text{load}}}{Z_{\text{load}} + Z_{\text{out}}}\right)$$
+
+3. **Live calibrated `dB(A)` SPL:**
+   $$L_{\text{live}} = L_{\text{FS}} + G_{\text{hw,dB}} + L_{\text{A-weighted,dBFS}}$$
+   - $G_{\text{hw,dB}} \le 0$: Exact hardware DAC attenuation from `kAudioDevicePropertyVolumeDecibels` (`-63.5 dB` to `0.0 dB` on Apple Silicon). Fixed-output USB DACs without OS volume control default conservatively to `0.0 dB` (full scale) and display `Fixed 0 dB (Use Ext Knob)` so SPL is never dangerously under-reported.
+   - $L_{\text{A-weighted,dBFS}} \le 0$: Losslessly accumulated stereo RMS (`max(L, R)`) through 2 bilinear HPF biquads (`20.6 Hz`, `107.7 Hz`, `737.9 Hz`) + 1 matched-Z LPF biquad (`12,194 Hz`) with Nyquist zero compensation (`r = 0.11`), normalized to `0.00 dB` at `1 kHz`.
+
+4. **NIOSH / WHO 3 dB Exchange-Rate Dose:**
+   $$T_{\text{allowed}}(L) = 8\text{ h} \times 2^{(85 - L)/3} \quad (L \ge 70\text{ dBA})$$
+
+### Auto-Detected Apple DAC Profiles
+
+| Hardware | Auto-Detected Voltage | Output Impedance |
+| :--- | :---: | :---: |
+| Apple Silicon 3.5mm (`Mac13+`, `Z < 150 Ω`) | `1.25 Vrms` | `0.4 Ω` |
+| Apple Silicon 3.5mm (`Mac13+`, `Z ≥ 150 Ω`) | `3.00 Vrms` | `0.4 Ω` |
+| Apple USB-C Dongle (EU/EEA `A2155`) | `0.50 Vrms` | `0.9 Ω` |
+| Apple USB-C Dongle (US `A2049`) | `1.00 Vrms` | `0.9 Ω` |
+| Standard Mac 3.5mm Jack | `1.00 Vrms` | `1.0 Ω` |
+
+---
+
+## Privacy & Safety
+
+- **100% Local · Zero Network Calls:** SPLBar contains no networking code, analytics, or update telemetry.
+- **Zero Audio Recording:** Audio samples are summed in-memory inside the CoreAudio callback and never touch disk.
+- **Non-Invasive Read-Only Tap:** Uses `muteBehavior = .unmuted` — killing or uninstalling SPLBar can never interrupt audio output.
+- **Disclaimer:** Acoustic estimates are typically within ~1–3 dB when transducer specs and DAC voltage match manufacturer data. SPLBar is an educational hearing-safety utility, not a certified medical Class 1 sound level meter.
+
+---
+
+## Remove
+
+SPLBar installs **zero** kernel extensions, **zero** virtual audio drivers (`/Library/Audio/Plug-Ins/HAL`), and **zero** system daemons. To uninstall completely:
+
+```bash
+osascript -e 'tell application "SPLBar" to quit' 2>/dev/null || true
+rm -rf /Applications/SPLBar.app ~/Library/Application\ Support/SPLBar
+defaults delete com.shadjosef.splbar 2>/dev/null || true
+```
+
+---
+
+## For developers
+
+```text
+Sources/
+├── SPLBarCore/                   # Pure Swift 6 physics, DSP & dose library (12 XCTest suites)
+│   ├── AcousticModels.swift      # 40+ IEM/headphone catalog, DAC auto-detect, voltage divider math
+│   ├── AWeightingFilter.swift    # IEC 61672-1 3-biquad filter (NaN-safe, zero-alloc EnergyBlock)
+│   ├── NIOSHDoseTracker.swift    # 3 dB exchange-rate dose, 5m Leq, 7-day persistence model
+│   └── SafetyZone.swift          # Safety zones, calibrated presets, ceiling guard math
+└── SPLBarApp/                    # Native AppKit + CoreAudio menu-bar executable
+    ├── CoreAudioHardware.swift   # Locale-independent device monitor, exact ch0/ch1/ch2 dB read/write
+    ├── ProcessAudioTap.swift     # macOS 14.2+ read-only CATapDescription + lock-free accumulator
+    ├── SettingsStore.swift       # Local UserDefaults & async atomic 7-day dose persistence
+    ├── SPLMeterView.swift        # Native CoreGraphics live segmented SPL meter card
+    ├── StatusBarController.swift # Cached 0.1%-CPU status item, ceiling guard, custom sheets
+    └── main.swift                # LSUIElement entry point, Edit menu (Cmd+C/V), single-instance guard
+```
+
+```bash
+make test      # Run SPLBarCore unit tests
+make build     # Compile release binary
+make app       # Package dist/SPLBar.app without installing
+make install   # Build, sign & install into /Applications/SPLBar.app
+make run       # Install & launch SPLBar.app
+```
+
+---
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

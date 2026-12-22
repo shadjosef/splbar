@@ -1,0 +1,25 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-test:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Run SPLBarCore unit tests
+        run: swift test --parallel
+
+      - name: Build SPLBar release binary
+        run: swift build -c release
+
+      - name: Package SPLBar.app bundle
+        run: ./Scripts/build_app.sh --no-install

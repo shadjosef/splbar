@@ -1,0 +1,10 @@
+.build/
+.swiftpm/
+build/
+dist/
+*.app
+*.dmg
+*.zip
+.DS_Store
+DerivedData/
+*.xcodeproj
