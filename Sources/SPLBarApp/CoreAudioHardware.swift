@@ -57,6 +57,7 @@ public final class CoreAudioHardwareMonitor: @unchecked Sendable {
     private var defaultDeviceListener: AudioObjectPropertyListenerBlock?
     private var volumeListener: AudioObjectPropertyListenerBlock?
     private var onChange: (@Sendable (AudioOutputSnapshot) -> Void)?
+    private var deviceCurveExponents: [AudioDeviceID: Double] = [:]
 
     public init() {
         self.macModel = Self.readMacModelIdentifier()
@@ -120,17 +121,79 @@ public final class CoreAudioHardwareMonitor: @unchecked Sendable {
         }
     }
 
-    /// Computes exact macOS slider percentage (0...100) corresponding to a given hardware dB attenuation on the active device.
+    /// Computes exact macOS Volume HUD slider percentage (0...100) corresponding to a given hardware dB attenuation.
+    /// Uses the device's live-inferred perceptual `VirtualMainVolume` taper exponent `k` (exact `k = 2.0` on Apple Silicon).
     public func volumePercent(forHardwareDB db: Double) -> Int {
         queue.sync {
             let snap = readSnapshotLocked()
-            if snap.supportsNativeDecibels,
-               let scalar = convertDecibelsToScalarLocked(deviceID: snap.deviceID, db: Float32(min(max(db, snap.minHardwareDB), snap.maxHardwareDB))) {
-                return Int(round(Double(scalar) * 100.0))
-            }
-            let s = AcousticCalculator.fallbackDecibelsToScalar(db: db, minDB: snap.minHardwareDB)
+            let exp = curveExponentLocked(for: snap)
+            let s = VolumeCurveMath.scalar(forDB: db, minDB: snap.minHardwareDB, maxDB: snap.maxHardwareDB, exponent: exp)
             return Int(round(s * 100.0))
         }
+    }
+
+    /// Zero-permission CoreAudio check: returns true if any external app (e.g. Chrome, Spotify, Music)
+    /// is actively outputting audio right now. Used to detect silent TCC-blocked taps accurately.
+    public func hasActiveExternalAudioProcess() -> Bool {
+        guard #available(macOS 14.2, *) else { return false }
+        var addr = AudioObjectPropertyAddress(
+            mSelector: kAudioHardwarePropertyProcessObjectList,
+            mScope: kAudioObjectPropertyScopeGlobal,
+            mElement: kAudioObjectPropertyElementMain
+        )
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size) == noErr,
+              size > 0 else { return false }
+        let count = Int(size) / MemoryLayout<AudioObjectID>.size
+        var procs = [AudioObjectID](repeating: 0, count: count)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &procs) == noErr else {
+            return false
+        }
+        let myPID = ProcessInfo.processInfo.processIdentifier
+        for p in procs {
+            var running: UInt32 = 0
+            var runSize = UInt32(MemoryLayout<UInt32>.size)
+            var runAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyIsRunningOutput,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            guard AudioObjectGetPropertyData(p, &runAddr, 0, nil, &runSize, &running) == noErr,
+                  running != 0 else { continue }
+
+            var pid: pid_t = 0
+            var pidSize = UInt32(MemoryLayout<pid_t>.size)
+            var pidAddr = AudioObjectPropertyAddress(
+                mSelector: kAudioProcessPropertyPID,
+                mScope: kAudioObjectPropertyScopeGlobal,
+                mElement: kAudioObjectPropertyElementMain
+            )
+            if AudioObjectGetPropertyData(p, &pidAddr, 0, nil, &pidSize, &pid) == noErr, pid == myPID {
+                continue
+            }
+            return true
+        }
+        return false
+    }
+
+    private func curveExponentLocked(for snap: AudioOutputSnapshot) -> Double {
+        if let inferred = VolumeCurveMath.inferExponent(
+            scalar: snap.volumeScalar,
+            db: snap.hardwareAttenuationDB,
+            minDB: snap.minHardwareDB,
+            maxDB: snap.maxHardwareDB
+        ), snap.supportsNativeDecibels && !snap.isMuted {
+            deviceCurveExponents[snap.deviceID] = inferred
+            return inferred
+        }
+        if let cached = deviceCurveExponents[snap.deviceID] {
+            return cached
+        }
+        // Apple Built-In audio HAL (AppleCS42L84Audio / AppleHDA) uses quadratic perceptual taper k = 2.0
+        if snap.uid.lowercased().hasPrefix("builtin") {
+            return 2.0
+        }
+        return 1.0
     }
 
     // MARK: - CoreAudio Listeners
@@ -285,6 +348,11 @@ public final class CoreAudioHardwareMonitor: @unchecked Sendable {
         let isMuted = readMuteLocked(deviceID: devID) || (hasVolCtrl && scalar <= 0.0005)
         let isBT = (transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE)
         let isHeadphone = Self.classifyHeadphoneOrDAC(name: name, uid: uid, transportType: transport, dataSource: dataSource)
+
+        if supportsNativeDB && hasScalarVol && !isMuted,
+           let inferred = VolumeCurveMath.inferExponent(scalar: Double(scalar), db: hwDB, minDB: minDB, maxDB: maxDB) {
+            deviceCurveExponents[devID] = inferred
+        }
 
         return AudioOutputSnapshot(
             deviceID: devID,

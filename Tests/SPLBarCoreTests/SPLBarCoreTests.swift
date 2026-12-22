@@ -245,4 +245,87 @@ final class SPLBarCoreTests: XCTestCase {
         XCTAssertTrue(extremeDose.isFinite)
         XCTAssertGreaterThan(extremeDose, 1000.0)
     }
+
+    // MARK: - v0.2.0 Smart Live Limiter & Apple Silicon Volume Curve Tests
+
+    func testAppleSiliconQuadraticVolumeCurveExactFit() {
+        // Real measured AppleCS42L84Audio (Mac14,2 External Headphones & Speakers) HUD scalar <-> hardware dB points
+        let measured: [(scalar: Double, db: Double)] = [
+            (0.5000, -18.59872),
+            (0.5625, -15.87500),
+            (0.7500, -8.507388),
+            (0.8125, -6.26000),
+        ]
+        // Inferring k from a single mid-range point must recover k = 2.0000
+        let k = VolumeCurveMath.inferExponent(scalar: 0.5000, db: -18.59872, minDB: -63.5, maxDB: 0.0)
+        XCTAssertNotNil(k)
+        XCTAssertEqual(k!, 2.0, accuracy: 0.005)
+
+        for pt in measured {
+            let predScalar = VolumeCurveMath.scalar(forDB: pt.db, minDB: -63.5, maxDB: 0.0, exponent: k!)
+            XCTAssertEqual(predScalar, pt.scalar, accuracy: 0.005, "HUD scalar mismatch at \(pt.db) dB")
+            let predDB = VolumeCurveMath.db(forScalar: pt.scalar, minDB: -63.5, maxDB: 0.0, exponent: k!)
+            XCTAssertEqual(predDB, pt.db, accuracy: 0.10, "dB mismatch at scalar \(pt.scalar)")
+        }
+
+        // Endpoint values must safely return nil exponent without NaN/Inf
+        XCTAssertNil(VolumeCurveMath.inferExponent(scalar: 0.0, db: -63.5, minDB: -63.5, maxDB: 0.0))
+        XCTAssertNil(VolumeCurveMath.inferExponent(scalar: 1.0, db: 0.0, minDB: -63.5, maxDB: 0.0))
+    }
+
+    func testSmartLiveLimiterIgnoresQuietAudio() {
+        // Playing quiet -38 dBFS Chrome music at 50% Mac volume (-18.6 dB) -> real ear SPL is ~62 dBA.
+        // Smart Live Limiter MUST return nil (never fight the user's volume keys!).
+        let result80 = CeilingGuardMode.cap80.liveLimitedHardwareDB(
+            liveSPLDBA: 62.0,
+            currentHardwareDB: -18.6,
+            sustainedOverSeconds: 10.0
+        )
+        XCTAssertNil(result80)
+
+        let result75 = CeilingGuardMode.cap75.liveLimitedHardwareDB(
+            liveSPLDBA: 75.5,
+            currentHardwareDB: -15.0,
+            sustainedOverSeconds: 5.0
+        )
+        XCTAssertNil(result75, "Within 1 dB hysteresis band should not jitter volume")
+    }
+
+    func testSmartLiveLimiterInstantFlashbangClamp() {
+        // Sudden 95 dBA flashbang spike on an 80 dB cap must trigger IMMEDIATELY (sustained = 0.0s)
+        let target = CeilingGuardMode.cap80.liveLimitedHardwareDB(
+            liveSPLDBA: 95.0,
+            currentHardwareDB: -18.6,
+            sustainedOverSeconds: 0.0
+        )
+        XCTAssertNotNil(target)
+        // Excess = 15 dB + 1.5 dB flashbang margin = 16.5 dB reduction -> -35.1 dB
+        XCTAssertEqual(target!, -35.1, accuracy: 0.05)
+    }
+
+    func testSmartLiveLimiterSustainedOverCap() {
+        // Moderate 83 dBA on 80 dB cap: brief 0.25s transient should NOT trigger; 0.80s sustained SHOULD step down
+        let brief = CeilingGuardMode.cap80.liveLimitedHardwareDB(
+            liveSPLDBA: 83.0,
+            currentHardwareDB: -15.0,
+            sustainedOverSeconds: 0.25
+        )
+        XCTAssertNil(brief)
+
+        let sustained = CeilingGuardMode.cap80.liveLimitedHardwareDB(
+            liveSPLDBA: 83.0,
+            currentHardwareDB: -15.0,
+            sustainedOverSeconds: 0.80
+        )
+        XCTAssertNotNil(sustained)
+        XCTAssertEqual(sustained!, -19.0, accuracy: 0.05)
+    }
+
+    func testDefaultProfileIsBalancedNotExtreme() {
+        XCTAssertEqual(TransducerCatalog.defaultProfileID, "generic_iem_standard")
+        let def = TransducerCatalog.profile(withID: TransducerCatalog.defaultProfileID)!
+        let vrms = def.sensitivity.sensitivityDBPerVrms ?? 0
+        XCTAssertGreaterThan(vrms, 118.0)
+        XCTAssertLessThan(vrms, 124.0)
+    }
 }

@@ -8,6 +8,7 @@ public final class SettingsStore {
     private let doseFileURL: URL?
 
     private enum Keys {
+        static let schemaVersion = "splbar.settingsSchemaVersion"
         static let selectedTransducerID = "splbar.selectedTransducerID"
         static let customName = "splbar.customTransducer.name"
         static let customIsVrms = "splbar.customTransducer.isVrms"
@@ -19,6 +20,7 @@ public final class SettingsStore {
         static let customDACZout = "splbar.dac.customZout"
 
         static let ceilingGuard = "splbar.ceilingGuardMode"
+        static let guardBehavior = "splbar.guardBehavior"
         static let weighting = "splbar.weighting"
         static let headphonesOnly = "splbar.headphonesOnly"
     }
@@ -30,6 +32,20 @@ public final class SettingsStore {
             self.doseFileURL = dir.appendingPathComponent("dose_history.json")
         } else {
             self.doseFileURL = nil
+        }
+        migrateIfNeeded()
+    }
+
+    /// Clean migration from v0.1.0 (which forced static 80 dB lock out of the box) to v0.2.0 opt-in defaults.
+    private func migrateIfNeeded() {
+        let ver = defaults.integer(forKey: Keys.schemaVersion)
+        if ver < 2 {
+            // If upgrading from v0.1.0 where user never explicitly set a guard behavior, unlock volume safely
+            if defaults.string(forKey: Keys.guardBehavior) == nil {
+                defaults.set(CeilingGuardMode.off.rawValue, forKey: Keys.ceilingGuard)
+                defaults.set(GuardBehavior.liveSignalCap.rawValue, forKey: Keys.guardBehavior)
+            }
+            defaults.set(2, forKey: Keys.schemaVersion)
         }
     }
 
@@ -107,15 +123,23 @@ public final class SettingsStore {
         }
     }
 
-    /// Defaults to 80 dB Anti-Flashbang Ceiling Guard ON so IEMs are protected out of the box.
+    /// Defaults to `.off` (Monitor Only) so SPLBar never hijacks the user's volume keys without explicit opt-in.
     public var ceilingGuard: CeilingGuardMode {
         get {
-            if defaults.object(forKey: Keys.ceilingGuard) == nil {
-                return .cap80
-            }
+            guard defaults.object(forKey: Keys.ceilingGuard) != nil else { return .off }
             return CeilingGuardMode(rawValue: defaults.integer(forKey: Keys.ceilingGuard)) ?? .off
         }
         set { defaults.set(newValue.rawValue, forKey: Keys.ceilingGuard) }
+    }
+
+    /// How the guard enforces the cap when enabled (defaults to signal-aware Live Signal Cap).
+    public var guardBehavior: GuardBehavior {
+        get {
+            guard let raw = defaults.string(forKey: Keys.guardBehavior),
+                  let b = GuardBehavior(rawValue: raw) else { return .liveSignalCap }
+            return b
+        }
+        set { defaults.set(newValue.rawValue, forKey: Keys.guardBehavior) }
     }
 
     public var weighting: FrequencyWeighting {
@@ -149,7 +173,6 @@ public final class SettingsStore {
     public func saveDoseHistory(_ records: [DailyDoseRecord]) {
         guard let url = doseFileURL,
               let data = try? JSONEncoder().encode(records) else { return }
-        // Atomic background write so MainActor never blocks on disk I/O
         DispatchQueue.global(qos: .utility).async {
             try? data.write(to: url, options: [.atomic])
         }

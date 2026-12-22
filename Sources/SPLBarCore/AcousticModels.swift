@@ -295,23 +295,23 @@ public enum AcousticCalculator {
 
 /// Curated built-in catalog of 36+ real-world IEMs, studio headphones, and Apple wireless devices.
 public enum TransducerCatalog {
-    public static let defaultProfileID = "generic_iem_high_sens"
+    public static let defaultProfileID = "generic_iem_standard"
 
     public static let builtIn: [TransducerProfile] = [
         // Reference / Generic
         TransducerProfile(
-            id: "generic_iem_high_sens",
-            brand: "Generic",
-            model: "High-Sensitivity IEM (Conservative Default)",
-            category: .generic,
-            sensitivity: .dbPerMilliwatt(db: 112.0, impedanceOhms: 16.0)
-        ),
-        TransducerProfile(
             id: "generic_iem_standard",
             brand: "Generic",
-            model: "Standard IEM (105 dB/mW @ 24 Ω)",
+            model: "Standard IEM (Balanced Default · 105 dB/mW)",
             category: .generic,
             sensitivity: .dbPerMilliwatt(db: 105.0, impedanceOhms: 24.0)
+        ),
+        TransducerProfile(
+            id: "generic_iem_high_sens",
+            brand: "Generic",
+            model: "High-Sensitivity IEM (112 dB/mW @ 16 Ω)",
+            category: .generic,
+            sensitivity: .dbPerMilliwatt(db: 112.0, impedanceOhms: 16.0)
         ),
         TransducerProfile(
             id: "generic_over_ear_lowz",

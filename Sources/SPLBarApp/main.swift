@@ -1,5 +1,45 @@
 import AppKit
 import Foundation
+import SPLBarCore
+
+/// Non-interactive diagnostic probe (`SPLBar --probe`): inspects live CoreAudio hardware, volume curve,
+/// active audio apps, and Process Tap capture for 1.5s without ever modifying system volume.
+func runDiagnosticProbe() {
+    let hw = CoreAudioHardwareMonitor()
+    let snap = hw.currentSnapshot()
+    let hasExtAudio = hw.hasActiveExternalAudioProcess()
+    let tap = ProcessAudioTap()
+    tap.start()
+    Thread.sleep(forTimeInterval: 1.5)
+    let reading = tap.consumeReading()
+    let status = tap.status
+    tap.stopSync()
+
+    let exp = VolumeCurveMath.inferExponent(
+        scalar: snap.volumeScalar,
+        db: snap.hardwareAttenuationDB,
+        minDB: snap.minHardwareDB,
+        maxDB: snap.maxHardwareDB
+    )
+    print("SPLBar Diagnostic Probe")
+    print("  Device: \(snap.name) (id=\(snap.deviceID), uid=\(snap.uid), isHeadphone=\(snap.isHeadphoneOrDAC))")
+    print("  Hardware Volume: \(String(format: "%.2f", snap.hardwareAttenuationDB)) dB (range [\(snap.minHardwareDB), \(snap.maxHardwareDB)]), HUD scalar=\(Int(round(snap.volumeScalar * 100)))%, inferred k=\(exp.map { String(format: "%.4f", $0) } ?? "n/a")")
+    print("  External Audio Playing: \(hasExtAudio)")
+    print("  Tap Status: \(status)")
+    print("  Tap Sample Rate: \(reading.sampleRate) Hz, frames=\(reading.frameCount), receivedAnyAudio=\(reading.receivedAnyAudio)")
+    print("  Tap Levels: rmsA=\(String(format: "%.2f", reading.measurement.rmsDBFS_A)) dBFS, rmsZ=\(String(format: "%.2f", reading.measurement.rmsDBFS_Z)) dBFS, peak=\(String(format: "%.2f", reading.measurement.peakDBFS)) dBFS, isSilent=\(reading.measurement.isSilent)")
+
+    let defT = TransducerCatalog.profile(withID: TransducerCatalog.defaultProfileID)!
+    let dac = AcousticCalculator.resolveDAC(profile: .autoDetect, macModelIdentifier: snap.macModelIdentifier, outputDeviceName: snap.name, transducer: defT, preferEURegionForUSBC: true)
+    let fs = AcousticCalculator.fullScaleSPL(transducer: defT, dac: dac)
+    let liveA = AcousticCalculator.liveSPL(fullScaleSPL: fs, hardwareAttenuationDB: snap.hardwareAttenuationDB, signalDBFS: reading.measurement.rmsDBFS_A)
+    print("  Calibrated Preview (\(defT.displayName) @ \(dac.label), FS=\(String(format: "%.1f", fs)) dB): live=\(String(format: "%.1f", liveA)) dBA")
+}
+
+if CommandLine.arguments.contains("--probe") {
+    runDiagnosticProbe()
+    exit(0)
+}
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {

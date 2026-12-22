@@ -12,8 +12,8 @@
 <p align="center">
   <img src="https://img.shields.io/badge/built%20with-Swift%206-F05138?style=flat-square&logo=swift&logoColor=white" alt="Swift 6">
   <img src="https://img.shields.io/badge/no%20HAL%20driver%20%C2%B7%20no%20Electron-2EA043?style=flat-square" alt="No virtual audio drivers, no Electron">
-  <img src="https://img.shields.io/badge/bundle-0.9%20MB-0078D4?style=flat-square" alt="0.9 MB bundle">
-  <img src="https://img.shields.io/badge/idle%20CPU-0.1%25-2EA043?style=flat-square" alt="0.1% idle CPU">
+  <img src="https://img.shields.io/badge/bundle-1.0%20MB-0078D4?style=flat-square" alt="1.0 MB bundle">
+  <img src="https://img.shields.io/badge/idle%20CPU-0.0%25-2EA043?style=flat-square" alt="0.0% idle CPU">
   <img src="https://img.shields.io/badge/license-MIT-555?style=flat-square" alt="MIT License">
   <a href="https://github.com/shadjosef/splbar/stargazers"><img src="https://img.shields.io/github/stars/shadjosef/splbar?style=flat-square&logo=github&color=E3B341" alt="Stars"></a>
 </p>
@@ -50,7 +50,7 @@
 
 ## Why SPLBar
 
-<p align="center"><b>0.1%</b> idle CPU · <b>0.9 MB</b> app bundle · <b>0</b> virtual audio drivers · <b>0 ms</b> playback latency · <b>≤ 0.20 dB</b> IEC 61672-1 accuracy</p>
+<p align="center"><b>0.0%</b> idle CPU · <b>1.0 MB</b> app bundle · <b>0</b> virtual audio drivers · <b>0 ms</b> playback latency · <b>≤ 0.19 dB</b> IEC 61672-1 accuracy</p>
 
 macOS ships **no native headphone loudness meter** (unlike iOS Control Center), even though Apple Silicon MacBooks (`M1 Pro/Max`, `M2/M3/M4`) drive their 3.5mm jack at **`1.25 Vrms`** (`< 150 Ω`) and **`3.0 Vrms`** (`≥ 150 Ω`). Plugging sensitive wired IEMs (`105–126 dB/Vrms`) into a Mac whose volume was left at 80–90% can blast **105–115+ dB SPL** from a single loud video or notification.
 
@@ -66,12 +66,12 @@ Existing macOS audio utilities either install invasive AudioHAL virtual drivers 
 | **Zero Virtual Audio Drivers (0 ms latency)** | **Yes** (`.unmuted` tap) | Yes | No (HAL driver) | No (ARK plugin) | Native |
 | **Wired IEM Physics (`dB/mW` + `Ω` + `Vrms` + `Zout`)** | **Yes** (40+ presets + custom) | Bluetooth-focused | No (`dBFS` only) | No (`dBFS` only) | Rough voltage est. |
 | **Exact CoreAudio Hardware DAC dB (`-63.5..0 dB`)** | **Yes** | Scalar slope est. | N/A | N/A | Apple/Beats only |
-| **Anti-Flashbang Auto Hardware Volume Clamp** | **Yes** (`< 1 ms`) | No | No | Manual limiter | "Reduce Loud Audio" |
-| **1-Click Calibrated SPL Presets (`55/65/75/80 dB`)** | **Yes** | No | No | No | No |
-| **IEC 61672-1 A-Weighting + NIOSH 3 dB Dose** | **Yes** (`≤ 0.20 dB`) | Yes | No | No | Yes |
-| **Bundle Size & Price** | **`0.9 MB` · Free (MIT)** | Free (MIT) | Freemium / Pro | ~$49 | Built-in |
+| **Smart Signal-Aware Hearing Guard & Plug-In Protection** | **Yes** (opt-in) | No | No | Manual limiter | "Reduce Loud Audio" |
+| **1-Click Calibrated SPL Presets (`55/65/75/80 dB`)** | **Yes** (exact HUD %) | No | No | No | No |
+| **IEC 61672-1 A-Weighting + NIOSH 3 dB Dose** | **Yes** (`≤ 0.19 dB`) | Yes | No | No | Yes |
+| **Bundle Size & Price** | **`1.0 MB` · Free (MIT)** | Free (MIT) | Freemium / Pro | ~$49 | Built-in |
 
-> **Why Native Swift 6 instead of Rust?** For a macOS-only `AppKit` + `CoreAudio` menu-bar utility, Swift 6 compiles straight to native ARM64/x86_64 machine code against Apple's `CATapDescription`, `AudioHardwareCreateProcessTap`, `NSStatusItem`, and `SMAppService` with **zero C/Obj-C FFI glue**, **zero third-party crates/dependencies**, **`0.1%` idle CPU**, and a **`968 KB` `.app` bundle** — while keeping the real-time audio callback 100% allocation-free and lock-contention-free (`withLockIfAvailable`).
+> **Why Native Swift 6 instead of Rust?** For a macOS-only `AppKit` + `CoreAudio` menu-bar utility, Swift 6 compiles straight to native ARM64/x86_64 machine code against Apple's `CATapDescription`, `AudioHardwareCreateProcessTap`, `NSStatusItem`, and `SMAppService` with **zero C/Obj-C FFI glue**, **zero third-party crates/dependencies**, **`0.0%` idle CPU**, and a **`1.0 MB` `.app` bundle** — while keeping the real-time audio callback 100% allocation-free and lock-contention-free (`withLockIfAvailable`).
 
 ---
 
@@ -79,9 +79,10 @@ Existing macOS audio utilities either install invasive AudioHAL virtual drivers 
 
 | Feature | How it works |
 | :--- | :--- |
-| **Live Calibrated `dB(A)` Menu-Bar Meter** | Reads live CoreAudio DAC attenuation (`kAudioDevicePropertyVolumeDecibels`), combines it with your transducer sensitivity + DAC `Vrms` + `Zout` voltage divider, and continuously integrates **100% of audio frames** through a custom 3-biquad IEC 61672-1 A-weighting filter (zero dropped transients between UI polls). |
-| **Anti-Flashbang Hardware Ceiling Guard** | Listens directly to CoreAudio default-device & volume events. The instant you plug in IEMs or hold Volume Up above your chosen cap (`70 / 75 / 80 / 85 dB`), SPLBar clamps hardware DAC attenuation immediately — with post-debounce verification and a stepped-device loop-breaker. |
-| **1-Click DLPFC / Focus Volume Presets** | Instantly sets exact hardware DAC dB for **`Study (55 dB)`**, **`Focus (65 dB)`**, **`Music (75 dB)`**, and **`Max Safe (80 dB)`** (calibrated to `-14 LUFS` streaming loudness), showing the exact macOS `%` dynamically for your current IEM + DAC. |
+| **Live Calibrated `dB(A)` Menu-Bar Meter** | Reads live CoreAudio DAC attenuation (`kAudioDevicePropertyVolumeDecibels`), combines it with your transducer sensitivity + DAC `Vrms` + `Zout` voltage divider, and continuously integrates **100% of audio frames** through a custom 3-biquad IEC 61672-1 A-weighting filter — automatically accounting for Spotify/YouTube/Chrome in-app volume sliders (`Sig -XX dBFS`). |
+| **Opt-In Smart Hearing Guard (Zero Volume Fighting)** | **Off (Monitor Only) by default** — never hijacks your volume keys without permission. When enabled, choose **Smart Live Limiter** (signal-aware: only steps down if *actual* measured live `dB(A)` exceeds your cap or hits a flashbang spike — never clamps quiet tracks or lowered app sliders), **Plug-In Anti-Flashbang** (clamps unsafe leftover volume once on connect, then leaves keys free), or **Strict Hardware Lock**, with a 1-click **Pause 30m** button. |
+| **1-Click Calibrated Presets + Exact macOS HUD `%`** | Instantly sets exact hardware DAC dB for **`Study (55 dB)`**, **`Focus (65 dB)`**, **`Music (75 dB)`**, and **`Max Safe (80 dB)`**. Dynamically infers each device's real perceptual `VirtualMainVolume` taper exponent ($s = x^k$, exact $k = 2.0$ on Apple Silicon) so displayed `%` matches the macOS Volume HUD to ±1%. |
+| **Smart TCC Zero-Buffer Detection** | Queries `kAudioHardwarePropertyProcessObjectList` (zero permissions) to distinguish true silence from a macOS `System Audio Recording Only` permission block, showing an actionable 1-click System Settings link whenever audio is playing but TCC is silencing the tap. |
 | **NIOSH / WHO Daily Safe Exposure Dose** | Tracks daily exposure with the 3 dB exchange rate (`85 dBA × 8h = 100%`, `< 70 dBA = 0%`), rolling 5-minute `Leq`, safe time remaining at current level, and 7-day local JSON history. |
 | **40+ Built-In IEM / Headphone Profiles + Custom** | Includes Moondrop, Truthear, 7Hz, Simgot, Kiwi Ears, Tangzu, Letshuoer, Sennheiser, Beyerdynamic, Sony, Audio-Technica, HiFiMAN, Shure, ThieAudio, Koss, and Apple EarPods/AirPods — plus Custom Calibration (`dB/mW @ Ω` or `dB/Vrms @ Ω`) and Custom DAC `Vrms`. |
 | **Locale-Independent Auto-Idle** | Detects built-in headphones via CoreAudio UID & `'hdpn'`/`'ispk'` FourCC (works across every macOS language) and automatically stops the audio tap when switched to MacBook Speakers, AirPlay, HDMI, or TV/soundbars. |
@@ -92,10 +93,11 @@ Existing macOS audio utilities either install invasive AudioHAL virtual drivers 
 
 ### Option 1: Download prebuilt `SPLBar.app` (macOS 14.2+ Apple Silicon)
 
-1. Download `SPLBar-0.1.0-arm64.zip` from [**GitHub Releases**](https://github.com/shadjosef/splbar/releases/latest).
+1. Download `SPLBar-0.2.0-arm64.zip` from [**GitHub Releases**](https://github.com/shadjosef/splbar/releases/latest).
 2. Unzip and move `SPLBar.app` into `/Applications/`.
 3. Launch `SPLBar.app` (if Gatekeeper warns about ad-hoc signing, right-click → **Open**).
 4. Allow **System Audio Recording Only** when macOS prompts (needed solely to read real-time loudness levels).
+5. *(Tip for Ice / Bartender / notched MacBook users: if your menu-bar manager tucks new icons into the hidden section, click its dot and `⌘`-drag `SPLBar` into your visible section — SPLBar saves its menu-bar position automatically.)*
 
 ### Option 2: Build & install from source (Xcode / Swift 6+)
 
@@ -103,11 +105,14 @@ Existing macOS audio utilities either install invasive AudioHAL virtual drivers 
 git clone https://github.com/shadjosef/splbar.git
 cd splbar
 
-# Run all 12 acoustic physics, IEC 61672-1 A-weighting, and NIOSH tests
+# Run all 17 acoustic physics, IEC 61672-1 A-weighting, volume curve, and limiter tests
 swift test --parallel
 
 # Build release binary, ad-hoc sign, install to /Applications/SPLBar.app, and launch
 make run
+
+# Optional: run non-interactive read-only live hardware & CoreAudio tap probe
+/Applications/SPLBar.app/Contents/MacOS/SPLBar --probe
 ```
 
 *(Optionally sign with your own Apple Developer ID via `SIGN_IDENTITY="Developer ID Application: ..." make install` so macOS TCC retains Audio Capture permission across rebuilds.)*
@@ -120,13 +125,13 @@ Measured live on a **MacBook Air M2 (`Mac14,2`, 16 GB, macOS 27.2.1)** driving `
 
 | Metric | Measured Result |
 | :--- | :--- |
-| **App Bundle Size (`/Applications/SPLBar.app`)** | **`968 KB`** (stripped ARM64 binary: `682 KB`) |
-| **Steady-State Idle CPU (menu bar live)** | **`0.1%`** |
+| **App Bundle Size (`/Applications/SPLBar.app`)** | **`1.0 MB`** (stripped ARM64 binary) |
+| **Steady-State Idle CPU / Active 48 kHz Metering CPU** | **`0.0%` idle** · **`~0.4–0.8%` active 48 kHz live metering** |
 | **Audio Playback Latency Added** | **`0.0 ms`** (read-only `.unmuted` Process Tap) |
 | **External Third-Party Dependencies** | **`0`** (100% Apple system frameworks) |
 | **IEC 61672-1 A-Weighting Error (`31.5 Hz – 16 kHz`)** | **`≤ 0.19 dB`** @ `44.1 kHz` · **`≤ 0.15 dB`** @ `48 kHz` · **`≤ 0.13 dB`** @ `96 kHz` |
-| **Anti-Flashbang Hardware Clamp Latency** | **`< 1 ms`** (verified live: `81% / -6.26 dB` → exact `17% / -37.68 dB` on launch) |
-| **Release Build Time (`swift build -c release`)** | **`~4.1 s`** incremental / **`~8.3 s`** clean |
+| **Apple Silicon HUD Volume Curve Accuracy (`k = 2.0000`)** | **`±0.5%`** across `0%–100%` (live-inferred $s = x^k$ per device) |
+| **Release Build Time (`swift build -c release`)** | **`~4.9 s`** incremental / **`~8.3 s`** clean |
 
 ---
 
