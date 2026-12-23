@@ -165,7 +165,9 @@ public final class SPLMeterView: NSView {
         }
 
         // Right-aligned safety/status pill
-        let isWarningBadge = model.statusBadge.contains("Low App") || model.statusBadge.contains("Tap")
+        let isWarningBadge = model.statusBadge.contains("Low App")
+            || model.statusBadge.contains("Tap")
+            || model.statusBadge == "Capped!"
         let pillColor = isWarningBadge ? NSColor.systemOrange : zoneColor(model.zone, muted: model.isIdle)
         let badgeStr = NSAttributedString(
             string: model.statusBadge,

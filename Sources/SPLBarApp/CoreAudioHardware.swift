@@ -30,6 +30,11 @@ public struct AudioOutputSnapshot: Equatable, Sendable {
     /// Machine model identifier (e.g. `Mac14,2`).
     public let macModelIdentifier: String
 
+    /// True if the output is Apple's built-in 3.5mm jack / internal hardware transport.
+    public var isBuiltIn: Bool {
+        transportType == kAudioDeviceTransportTypeBuiltIn
+    }
+
     public static let empty = AudioOutputSnapshot(
         deviceID: 0,
         name: "No Output Device",

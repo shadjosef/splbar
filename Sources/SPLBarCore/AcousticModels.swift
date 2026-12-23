@@ -178,7 +178,8 @@ public enum AcousticCalculator {
         macModelIdentifier: String,
         outputDeviceName: String,
         transducer: TransducerProfile,
-        preferEURegionForUSBC: Bool = true
+        preferEURegionForUSBC: Bool = true,
+        isBuiltInOutput: Bool = true
     ) -> ResolvedDACSpec {
         switch profile {
         case .appleSiliconLowZ:
@@ -199,8 +200,11 @@ public enum AcousticCalculator {
             let lower = outputDeviceName.lowercased()
             if lower.contains("usb-c to 3.5mm") || lower.contains("headphone jack adapter") {
                 return preferEURegionForUSBC
-                    ? ResolvedDACSpec(label: "Auto · Apple USB-C (EU)", maxVrms: 0.50, outputImpedanceOhms: 0.9)
-                    : ResolvedDACSpec(label: "Auto · Apple USB-C (US)", maxVrms: 1.00, outputImpedanceOhms: 0.9)
+                    ? ResolvedDACSpec(label: "Auto · Apple USB-C (EU Region)", maxVrms: 0.50, outputImpedanceOhms: 0.9)
+                    : ResolvedDACSpec(label: "Auto · Apple USB-C (US Region)", maxVrms: 1.00, outputImpedanceOhms: 0.9)
+            }
+            if !isBuiltInOutput {
+                return ResolvedDACSpec(label: "Auto · External USB DAC (Set Custom)", maxVrms: 1.00, outputImpedanceOhms: 1.0)
             }
             if supportsHighImpedanceJack(macModelIdentifier: macModelIdentifier) {
                 let z = transducer.sensitivity.impedanceOhms ?? 32.0
@@ -483,7 +487,7 @@ public enum TransducerCatalog {
             brand: "ThieAudio",
             model: "Monarch MkIII",
             category: .iemAudiophile,
-            sensitivity: .dbPerVrms(db: 99.0, impedanceOhms: 20.0)
+            sensitivity: .dbPerMilliwatt(db: 99.0, impedanceOhms: 20.0)
         ),
         TransducerProfile(
             id: "sony_ier_m9",
@@ -565,27 +569,27 @@ public enum TransducerCatalog {
             sensitivity: .dbPerMilliwatt(db: 101.0, impedanceOhms: 60.0)
         ),
 
-        // Apple Wireless (Calibrated Bluetooth Full-Scale Estimates)
+        // Apple Wireless (0 dBFS Full-Scale Estimates calibrated to iOS Headphone Audio Levels: ~100.5 dBA on -14 dBFS music at 100% vol)
         TransducerProfile(
             id: "apple_airpods_pro",
             brand: "Apple",
             model: "AirPods Pro (2 / 3)",
             category: .appleWireless,
-            sensitivity: .bluetoothFullScale(fullScaleSPL: 100.0)
+            sensitivity: .bluetoothFullScale(fullScaleSPL: 114.5)
         ),
         TransducerProfile(
             id: "apple_airpods_max",
             brand: "Apple",
             model: "AirPods Max",
             category: .appleWireless,
-            sensitivity: .bluetoothFullScale(fullScaleSPL: 100.0)
+            sensitivity: .bluetoothFullScale(fullScaleSPL: 114.5)
         ),
         TransducerProfile(
             id: "apple_airpods_4",
             brand: "Apple",
             model: "AirPods (3 / 4)",
             category: .appleWireless,
-            sensitivity: .bluetoothFullScale(fullScaleSPL: 99.0)
+            sensitivity: .bluetoothFullScale(fullScaleSPL: 113.0)
         ),
     ]
 

@@ -328,4 +328,63 @@ final class SPLBarCoreTests: XCTestCase {
         XCTAssertGreaterThan(vrms, 118.0)
         XCTAssertLessThan(vrms, 124.0)
     }
+
+    // MARK: - v0.3.1 Acoustic Spec & DAC Transport Regression Tests
+
+    func testThieAudioMonarchMkIIISensitivityIsDBPerMilliwatt() {
+        let mk3 = TransducerCatalog.profile(withID: "thieaudio_monarch_mk3")!
+        let vrms = mk3.sensitivity.sensitivityDBPerVrms!
+        // 99 dB/mW @ 20 ohm = 99 + 10*log10(1000/20) = 115.99 dB/Vrms (must not be 99 dB/Vrms!)
+        XCTAssertEqual(vrms, 115.99, accuracy: 0.05)
+    }
+
+    func testAirPodsFullScaleMatchesIOSHeadphoneLevels() {
+        let pro = TransducerCatalog.profile(withID: "apple_airpods_pro")!
+        let dac = AcousticCalculator.resolveDAC(
+            profile: .autoDetect,
+            macModelIdentifier: "Mac14,2",
+            outputDeviceName: "AirPods Pro",
+            transducer: pro,
+            isBuiltInOutput: false
+        )
+        let fs = AcousticCalculator.fullScaleSPL(transducer: pro, dac: dac)
+        let typicalAtMax = AcousticCalculator.liveSPL(fullScaleSPL: fs, hardwareAttenuationDB: 0.0, signalDBFS: -14.0)
+        // Must align with iOS Headphone Audio Levels (~100.5 dBA on -14 dBFS music at 100% volume)
+        XCTAssertEqual(typicalAtMax, 100.5, accuracy: 0.6)
+    }
+
+    func testThirdPartyUSBDACNotMisidentifiedAsAppleSiliconJack() {
+        let chu = TransducerCatalog.profile(withID: "moondrop_chu2")!
+        let usbDac = AcousticCalculator.resolveDAC(
+            profile: .autoDetect,
+            macModelIdentifier: "Mac14,2",
+            outputDeviceName: "Qudelix-5K USB DAC 96KHz",
+            transducer: chu,
+            isBuiltInOutput: false
+        )
+        XCTAssertFalse(usbDac.label.contains("Mac14,2"), "3rd-party USB DAC must not claim built-in Mac14,2 jack")
+        XCTAssertEqual(usbDac.maxVrms, 1.00, accuracy: 0.01)
+    }
+
+    func testAppleUSBCDongleRegionDefault() {
+        let chu = TransducerCatalog.profile(withID: "moondrop_chu2")!
+        let eu = AcousticCalculator.resolveDAC(
+            profile: .autoDetect,
+            macModelIdentifier: "Mac14,2",
+            outputDeviceName: "USB-C to 3.5mm Headphone Jack Adapter",
+            transducer: chu,
+            preferEURegionForUSBC: true,
+            isBuiltInOutput: false
+        )
+        let us = AcousticCalculator.resolveDAC(
+            profile: .autoDetect,
+            macModelIdentifier: "Mac14,2",
+            outputDeviceName: "USB-C to 3.5mm Headphone Jack Adapter",
+            transducer: chu,
+            preferEURegionForUSBC: false,
+            isBuiltInOutput: false
+        )
+        XCTAssertEqual(eu.maxVrms, 0.50, accuracy: 0.01)
+        XCTAssertEqual(us.maxVrms, 1.00, accuracy: 0.01)
+    }
 }

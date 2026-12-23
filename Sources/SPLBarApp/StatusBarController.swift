@@ -167,7 +167,8 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             macModelIdentifier: snap.macModelIdentifier,
             outputDeviceName: snap.name,
             transducer: effectiveTransducer(for: snap),
-            preferEURegionForUSBC: preferEURegionForUSBC
+            preferEURegionForUSBC: preferEURegionForUSBC,
+            isBuiltInOutput: snap.isBuiltIn
         )
     }
 
@@ -321,11 +322,14 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
 
     private func startMeterLoop() {
         timer?.invalidate()
+        timer = nil
+        if !shouldMonitorCurrentOutput && !isMenuOpen {
+            // True zero wakeups/sec when auto-idled on Speakers/TV/AirPlay (CoreAudio callback resumes on switch)
+            return
+        }
         let interval: TimeInterval
         if isMenuOpen {
             interval = 0.10
-        } else if !shouldMonitorCurrentOutput {
-            interval = 1.0
         } else if isGuardActive && settings.guardBehavior == .liveSignalCap {
             interval = 0.20
         } else {
@@ -526,6 +530,7 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
             let remStr = NIOSHDoseTracker.formatDuration(remSecs)
 
             let sigForV = isLive ? reading.measurement.rmsDBFS(for: settings.weighting) : AcousticCalculator.referenceTrackLUFS
+            let displaySig = abs(sigForV) < 0.5 ? 0.0 : sigForV
             let mv = AcousticCalculator.deliveredMillivolts(
                 dac: dac,
                 transducer: transducer,
@@ -538,10 +543,10 @@ public final class StatusBarController: NSObject, NSMenuDelegate {
                 elecText = String(format: "Fixed 0 dB · %.0f mV (Ext Knob)", mv)
             } else if transducer.isWireless {
                 elecText = isLive
-                    ? String(format: "Vol %d%% · Sig %.0f dBFS", hwVolPct, sigForV)
+                    ? String(format: "Vol %d%% · Sig %.0f dBFS", hwVolPct, displaySig)
                     : String(format: "Vol %d%% · Ref ~%.0f dB", hwVolPct, max(0, estContinuousSPL))
             } else if isLive {
-                elecText = String(format: "DAC %.1f dB · Sig %.0f dBFS · %.1f mV", snap.hardwareAttenuationDB, sigForV, mv)
+                elecText = String(format: "DAC %.1f dB · Sig %.0f dBFS · %.1f mV", snap.hardwareAttenuationDB, displaySig, mv)
             } else {
                 elecText = String(format: "DAC %.1f dB (%d%%) · Ref ~%.0f dB", snap.hardwareAttenuationDB, hwVolPct, max(0, estContinuousSPL))
             }
